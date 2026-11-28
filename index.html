@@ -303,6 +303,7 @@ details summary{cursor:pointer;font-weight:700}
         <summary>Review settings</summary>
         <div class="stack" style="margin-top:12px">
           <div class="switch"><span>New words per day</span><span class="stepper"><button class="iconbtn" id="npdMinus" aria-label="Fewer">−</button><b id="npd"></b><button class="iconbtn" id="npdPlus" aria-label="More">+</button></span></div>
+          <div class="switch"><span>New verb forms per day<br><small class="muted">Present tense, yo to ellos, once you know the infinitive</small></span><span class="stepper"><button class="iconbtn" id="cpdMinus" aria-label="Fewer">−</button><b id="cpd"></b><button class="iconbtn" id="cpdPlus" aria-label="More">+</button></span></div>
           <div class="stack" style="gap:6px"><span>Next new words</span><div class="chips" id="orderChips"><button class="chip" data-o="freq">Most common first</button><button class="chip" data-o="added">In the order I added them</button></div></div>
           <label class="switch"><span>Also practice English → Spanish<br><small class="muted">Added once you know a word's meaning</small></span><input type="checkbox" id="prodToggle"></label>
         </div>
@@ -538,7 +539,7 @@ function parseAnnotated(src){
 
 /* ---------- state ---------- */
 function fresh(){
-  return { words:{}, cards:{}, log:[], newDay:{date:"",n:0}, settings:{newPerDay:10, production:true, newOrder:"freq"}, stories:[], adv:null, conj:{}, skip:{}, review:null };
+  return { words:{}, cards:{}, log:[], newDay:{date:"",n:0}, settings:{newPerDay:10, production:true, newOrder:"freq", conjPerDay:10}, stories:[], adv:null, conj:{}, skip:{}, review:null };
 }
 let S;
 
@@ -616,7 +617,10 @@ function ensureCards(k){
   if (!S.cards[k+"|r"]) S.cards[k+"|r"] = { id:k+"|r", w:k, d:"r", state:"new", due:0, ivl:0, ease:2.5, step:0, reps:0, lapses:0 };
   if (!S.cards[k+"|p"]) S.cards[k+"|p"] = { id:k+"|p", w:k, d:"p", state:"new", due:0, ivl:0, ease:2.5, step:0, reps:0, lapses:0 };
 }
-function removeWord(k){ delete S.words[k]; delete S.cards[k+"|r"]; delete S.cards[k+"|p"]; }
+/* card directions: r Spanish → English, p English → Spanish, c0–c4 a verb's present-tense form for one person (PRON order) */
+const DIRS = ["r", "p", "c0", "c1", "c2", "c3", "c4"];
+const isConj = c => c.d[0] === "c";
+function removeWord(k){ delete S.words[k]; for (const d of DIRS) delete S.cards[k+"|"+d]; }
 /* change a word's fields; a changed headword moves its cards along so review history survives. Returns the word's key. */
 function updateWord(k, p){
   const w = S.words[k]; if (!w) return k;
@@ -632,9 +636,9 @@ function updateWord(k, p){
     removeWord(k); return nk;
   }
   delete S.words[k]; w.id = nk; S.words[nk] = w;
-  for (const d of ["r", "p"]) { const c = S.cards[k+"|"+d]; delete S.cards[k+"|"+d]; if (c) { c.id = nk+"|"+d; c.w = nk; S.cards[c.id] = c; } }
+  for (const d of DIRS) { const c = S.cards[k+"|"+d]; delete S.cards[k+"|"+d]; if (c) { c.id = nk+"|"+d; c.w = nk; S.cards[c.id] = c; } }
   ensureCards(nk);
-  if (cur && cur.w === k) cur = S.cards[nk+"|"+cur.d];
+  if (cur && cur.w === k) cur = S.cards[nk+"|"+cur.d] || { ...cur, id: nk+"|"+cur.d, w: nk };
   return nk;
 }
 function seedStarter(){
@@ -678,7 +682,22 @@ function newLeft(){ if (S.newDay.date !== today()) S.newDay = { date: today(), n
 function batchSize(){ return Math.max(5, S.settings.newPerDay); }
 function moreNewReady(){ return newLeft() === 0 && newCandidates().length > 0; }   // today's new words are used up but there are more to learn
 function addBatch(){ newLeft(); S.newDay.extra = (S.newDay.extra || 0) + batchSize(); save(); }
-function liveCards(){ return Object.values(S.cards).filter(c => S.words[c.w] && (c.d === "r" || S.settings.production)); }
+function liveCards(){ return Object.values(S.cards).filter(c => S.words[c.w] && (c.d === "r" || (c.d === "p" ? S.settings.production : VMAP.has(c.w)))); }
+/* new verb-form cards a day, separate from the new-words cap; 0 stops new ones (started ones keep coming up) */
+const conjPerDay = () => S.settings.conjPerDay ?? 10;
+function conjLeft(){ newLeft(); return Math.max(0, conjPerDay() - (S.newDay.c || 0)); }
+/* present-tense form cards still to start, for verbs whose infinitive is learned (its Spanish → English card reached review),
+   most common verb first, yo → ellos. They only enter S.cards when first answered, so a learner's existing verbs backfill at the daily rate. */
+function newConj(){
+  if (!conjLeft()) return [];
+  const out = [];
+  for (const v of VERBS) {
+    if (!S.words[v.inf] || S.cards[v.inf+"|r"]?.state !== "review") continue;
+    for (let p = 0; p < 5; p++) { const id = v.inf+"|c"+p; if (!S.cards[id]) out.push({ id, w: v.inf, d: "c"+p, state:"new", due:0, ivl:0, ease:2.5, step:0, reps:0, lapses:0 }); }
+    if (out.length >= 10) break;
+  }
+  return out;
+}
 
 /* ---------- the common-words list and what to learn next ---------- */
 let FREQ = [], FREQK = new Map();
@@ -714,6 +733,8 @@ function pickNext(){
   const other = due.filter(c => c.w !== lastWord);
   const nc = newLeft() > 0 ? newCandidates() : [];
   if (nc.length && (!other.length || sessionCount % 4 === 3)) return introduce(nc.find(c => c.k !== lastWord) || nc[0]);
+  const ncj = newConj();
+  if (ncj.length && (!other.length || sessionCount % 4 === 1)) return notLast(ncj);
   if (due.length) return notLast(due);
   const soon = cards.filter(c => (c.state === "learning" || c.state === "relearning") && c.due <= now + 20*MIN).sort((a,b) => a.due-b.due);
   return notLast(soon) || null;
@@ -1034,8 +1055,9 @@ function stats(){
   const since = now - 30*DAY, rv = S.log.filter(l => l.t > since && l.rev);
   const ret = rv.length >= 10 ? Math.round(100 * rv.filter(l => l.g > 0).length / rv.length) : null;
   const avail = Math.min(newLeft(), newCandidates().length);
+  const forms = Math.min(conjLeft(), newConj().length);
   const upcoming = cards.filter(c => c.state !== "new" && c.due > now).sort((a,b) => a.due-b.due)[0];
-  return { due, learning, solid, seen, learned, common, ret, avail, total: Object.keys(S.words).length, upcoming };
+  return { due, learning, solid, seen, learned, common, ret, avail, forms, total: Object.keys(S.words).length, upcoming };
 }
 /* new words started per day over the last 7 days (a shorter window until 7 days of tracking exist) */
 function pace(){
@@ -1083,19 +1105,21 @@ function renderReviewHome(){
     <div class="stat hue-teal"><b>${s.ret === null ? "—" : s.ret + "%"}</b><span>${s.ret === null ? "recall rate (after 10 reviews)" : "recalled on review, last 30 days"}</span></div>`;
   const any = s.due + s.avail > 0 || !!pickNext();
   $("#startBtn").disabled = !any;
-  $("#startBtn").textContent = any ? (s.due ? `Review ${s.due} card${s.due === 1 ? "" : "s"}${s.avail ? ` + ${s.avail} new word${s.avail === 1 ? "" : "s"}` : ""}` : `Learn ${s.avail} new word${s.avail === 1 ? "" : "s"}`) : "Nothing due";
-  $("#nextNote").textContent = any ? `${s.seen} started · ${s.common} of the 3,000 most common learned.${s.learning ? ` ${s.learning} in short-term practice.` : ""}`
+  $("#startBtn").textContent = any ? (s.due ? `Review ${s.due} card${s.due === 1 ? "" : "s"}${s.avail ? ` + ${s.avail} new word${s.avail === 1 ? "" : "s"}` : ""}` : s.avail ? `Learn ${s.avail} new word${s.avail === 1 ? "" : "s"}` : s.forms ? `Practice ${s.forms} new verb form${s.forms === 1 ? "" : "s"}` : "Keep practicing") : "Nothing due";
+  $("#nextNote").textContent = any ? `${s.seen} started · ${s.common} of the 3,000 most common learned.${s.learning ? ` ${s.learning} in short-term practice.` : ""}${s.forms ? ` New verb forms join in as you go.` : ""}`
     : (s.upcoming ? `All caught up. The next card comes back in ${fmtGap(s.upcoming.due - Date.now())}.` : "Add words in Palabras to get started.");
   const more = moreNewReady(), batch = Math.min(batchSize(), newCandidates().length);
   $("#moreNewBtn").hidden = !more;
   if (more) $("#moreNewBtn").textContent = `Add ${batch} more new word${batch === 1 ? "" : "s"} today`;
-  $("#npd").textContent = S.settings.newPerDay;
+  $("#npd").textContent = S.settings.newPerDay; $("#cpd").textContent = conjPerDay();
   $("#prodToggle").checked = S.settings.production;
   document.querySelectorAll("#orderChips .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.o === newOrder()));
 }
 $("#orderChips").onclick = e => { const c = e.target.closest(".chip"); if (!c) return; S.settings.newOrder = c.dataset.o; save(); renderReviewHome(); };
 $("#moreNewBtn").onclick = () => { addBatch(); renderReviewHome(); };
 $("#npdMinus").onclick = () => { S.settings.newPerDay = Math.max(0, S.settings.newPerDay - 5); save(); renderReviewHome(); };
+$("#cpdMinus").onclick = () => { S.settings.conjPerDay = Math.max(0, conjPerDay() - 5); save(); renderReviewHome(); };
+$("#cpdPlus").onclick = () => { S.settings.conjPerDay = Math.min(50, conjPerDay() + 5); save(); renderReviewHome(); };
 $("#npdPlus").onclick = () => { S.settings.newPerDay = Math.min(50, S.settings.newPerDay + 5); save(); renderReviewHome(); };
 $("#prodToggle").onchange = e => { S.settings.production = e.target.checked; save(); renderReviewHome(); };
 $("#startBtn").onclick = () => { sessionCount = 0; sessionDone = 0; startSession(); };
@@ -1126,17 +1150,19 @@ function showCard(){
     if (more) $("#moreBtn").onclick = () => { addBatch(); startSession(); };
     return;
   }
-  const w = S.words[cur.w], rec = cur.d === "r";
-  const front = rec
+  const w = S.words[cur.w], rec = cur.d === "r", cj = isConj(cur) && VMAP.get(cur.w);
+  const front = cj
+    ? `<div class="dir">Present tense</div><button class="big tap" data-about aria-label="About this word">${esc(cj.inf)}</button><div class="muted">${esc(w.en || cj.en)}</div><div class="pron">${esc(PRON[+cur.d[1]])} …</div>`
+    : rec
     ? `<div class="dir">What does it mean?</div><button class="big tap" data-about aria-label="About this word">${wordFace(w)}</button>${speakBtn(w.es)}`
     : `<div class="dir">Say it in Spanish</div><div class="big" style="font-family:var(--f-ui)">${esc(w.en)}</div><div class="muted">${esc(posLine(w))}</div>${wordImg(w)}`;
   const isNew = cur.state === "new";
   box.innerHTML = `
-    <div class="row" style="justify-content:space-between"><button class="btn ghost small" id="endBtn">End</button><span class="muted" style="font-size:.85rem">${isNew ? "New word" : cur.state === "review" ? "Review" : "Practice"} · ${sessionDone} done</span></div>
+    <div class="row" style="justify-content:space-between"><button class="btn ghost small" id="endBtn">End</button><span class="muted" style="font-size:.85rem">${isNew ? (cj ? "New verb form" : "New word") : cur.state === "review" ? "Review" : "Practice"} · ${sessionDone} done</span></div>
     <div class="card" id="theCard">${front}</div>
     <button class="btn primary block" id="showBtn">Show answer</button>`;
   $("#endBtn").onclick = renderReviewHome;
-  $("#showBtn").onclick = () => reveal(w, rec);
+  $("#showBtn").onclick = () => cj ? revealConj(w, cj, +cur.d[1]) : reveal(w, rec);
   $("#theCard").onclick = e => { if (e.target.closest("[data-about]")) cardSheet(w); };
 }
 function reveal(w, rec){
@@ -1146,6 +1172,15 @@ function reveal(w, rec){
     : `<button class="big tap" data-about aria-label="About this word">${wordFace(w)}</button>${speakBtn(w.es)}${wordHint(w)}`) +
     `<button class="btn ghost small" data-about>About this word ›</button><label class="note field">Your connection<textarea id="noteBox" placeholder="A memory, image, or person this word brings to mind">${esc(w.note)}</textarea></label>`;
   $("#noteBox").oninput = e => { w.note = e.target.value; save(); };
+  grades();
+}
+function revealConj(w, v, p){
+  const f = present(v)[p];
+  $("#theCard").innerHTML += `<hr><div class="cres">${esc(PRON[p].split(" ")[0])} ${esc(f)}</div>${speakBtn(f)}`
+    + `<div class="muted">${present(v).map((x, i) => i === p ? `<b>${esc(x)}</b>` : esc(x)).join(" · ")}</div><button class="btn ghost small" data-about>About this word ›</button>`;
+  grades();
+}
+function grades(){
   const btns = ["Again","Hard","Good","Easy"].map((l, g) => `<button class="g${g}" data-g="${g}">${l}<small>${fmtGap(sched(cur, g).due - Date.now())}</small></button>`).join("");
   $("#showBtn").outerHTML = `<div class="grades" id="grades">${btns}</div>`;
   $("#grades").onclick = e => { const b = e.target.closest("[data-g]"); if (b) answer(+b.dataset.g); };
@@ -1157,7 +1192,8 @@ function answer(g){
   if (wasNew) n.first = Date.now();                      // when this card was first studied
   if (n.state === "review" && !cur.grad) n.grad = Date.now();   // when it first graduated to spaced review
   S.cards[cur.id] = n;
-  if (wasNew && cur.d === "r") { newLeft(); S.newDay.n++; }   // the cap counts words; the English → Spanish card follows for free
+  if (wasNew && cur.d === "r") { newLeft(); S.newDay.n++; }
+  if (wasNew && isConj(cur)) { newLeft(); S.newDay.c = (S.newDay.c || 0) + 1; }   // the cap counts words; the English → Spanish card follows for free
   S.log.push({ t: Date.now(), g, rev: wasRev }); if (S.log.length > 3000) S.log.splice(0, S.log.length - 3000);
   lastWord = cur.w; sessionCount++; sessionDone++; save(); startSession();
 }
@@ -1195,6 +1231,7 @@ const PRON = ["yo", "tú", "él / ella / usted", "nosotros", "ellos / ustedes"];
 const ENDS = { ar: ["o","as","a","amos","an"], er: ["o","es","e","emos","en"], ir: ["o","es","e","imos","en"] };
 // infinitive|meaning|how it changes: ie/ue/i/u stem change in all but nosotros · g/zc/j irregular yo · y for -uir · acc=ú or í · yo=form · all=the five forms
 const VERBS = `ser|to be|all=soy eres es somos son
+haber|to have (auxiliary: he comido); hay = there is|all=he has ha hemos han
 estar|to be (state, place)|all=estoy estás está estamos están
 tener|to have|ie,g
 ir|to go|all=voy vas va vamos van
@@ -1405,6 +1442,7 @@ establecer|to establish|zc
 pertenecer|to belong|zc
 obedecer|to obey|zc
 permanecer|to remain|zc`.split("\n").map(l => { const [inf, en, spec] = l.split("|"); return { inf, en, spec: spec || "" }; });
+const VMAP = new Map(VERBS.map(v => [v.inf, v]));
 function present(v){
   const t = v.spec ? v.spec.split(",") : [], all = t.find(x => x.startsWith("all="));
   if (all) return all.slice(4).split(" ");

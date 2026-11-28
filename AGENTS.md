@@ -37,7 +37,7 @@ corrections) are not.
 All learner data is one object, `S`: `words` (keyed by `keyOf(es)`, which drops the article),
 `cards` (two per word, `<key>|r` Spanish → English and `<key>|p` English → Spanish; introducing a
 word shows the `r` card and the `p` card follows right away, so N new words is 2N cards and the
-daily cap counts words), `log` (review history), `newDay`, `settings` (including `voice`,
+daily cap counts words; a verb in `VERBS` also gets five present-tense form cards `<key>|c0`…`|c4`, one per `PRON` person, infinitive + person → form), `log` (review history), `newDay`, `settings` (including `voice`,
 `speed` and `newOrder`: `freq` takes new words by frequency rank, `added` in the order they were
 added), `stories`, `adv` (the current adventure), `conj` (per verb-and-pronoun right/wrong counts
 from the Conjugar drill, used only to pick weak forms) and `skip` (common-list words the learner
@@ -48,6 +48,11 @@ merged by rank (unranked own words last). A common-list word only enters `S.word
 `freq`) when it is introduced or the learner adds it from the batch view, so the list itself is
 never synced. The Repaso header counts words learned (the `r` card has reached review), not the
 size of the list.
+
+Verb-form cards are not created up front. `newConj()` offers them, most common verb first, once the
+verb's `r` card has reached review; `answer()` writes the card into `S.cards` on first grade and counts it
+in `S.newDay.c` against `settings.conjPerDay` (default 10, separate from the new-words cap). So a
+learner's existing verbs backfill at the daily rate, and verbs outside `VERBS` get none.
 
 Conjugar is present indicative only: `VERBS` in `index.html` is the table (infinitive, meaning,
 change spec) and `present()` derives the five forms (no vosotros) from regular endings plus the
