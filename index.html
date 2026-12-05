@@ -37,7 +37,7 @@
   --amber:#EBB85A; --amber-soft:#3B2E13; --good-soft:#16372A; --bad-soft:#3F1C27; color-scheme:dark }
 /* each section has its own hue; the header, tab and cards inside it pick it up */
 #v-review,#v-login{--sec:var(--accent);--sec-soft:var(--accent-soft)} #v-stories{--sec:var(--teal);--sec-soft:var(--teal-soft)}
-#v-adv{--sec:var(--amber);--sec-soft:var(--amber-soft)} #v-words{--sec:var(--coral);--sec-soft:var(--coral-soft)} #v-admin{--sec:var(--masc);--sec-soft:var(--accent-soft)}
+#v-adv{--sec:var(--amber);--sec-soft:var(--amber-soft)} #v-play{--sec:var(--teal);--sec-soft:var(--teal-soft)} #v-words{--sec:var(--coral);--sec-soft:var(--coral-soft)} #v-admin{--sec:var(--masc);--sec-soft:var(--accent-soft)}
 .hue-accent{--hue:var(--accent);--hue-soft:var(--accent-soft)} .hue-teal{--hue:var(--teal);--hue-soft:var(--teal-soft)} .hue-amber{--hue:var(--amber);--hue-soft:var(--amber-soft)}
 .hue-coral{--hue:var(--coral);--hue-soft:var(--coral-soft)} .hue-good{--hue:var(--good);--hue-soft:var(--good-soft)}
 html,body{height:100%;overscroll-behavior-y:none}
@@ -50,8 +50,8 @@ button{cursor:pointer}
 header.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--paper);display:flex;align-items:baseline;justify-content:flex-start;gap:12px;padding-block:12px 10px;border-bottom:3px solid var(--sec,var(--line));margin-bottom:16px}
 header.top h1{font-family:var(--f-read);font-weight:600;font-size:1.5rem;margin:0;letter-spacing:-.01em;text-wrap:balance;color:var(--sec,var(--ink))}
 header.top .sub{color:var(--muted);font-size:.85rem;margin-left:auto;text-align:right}
-.fbBtn{position:fixed;z-index:9;right:max(14px,env(safe-area-inset-right,0px));bottom:calc(70px + env(safe-area-inset-bottom,0px));width:34px;height:34px;box-shadow:0 2px 8px rgba(10,12,30,.12);border-radius:999px;border:1.5px solid var(--line);background:var(--card);color:var(--muted);font-weight:700;font-size:1rem;line-height:1;padding:0;display:grid;place-items:center}
-.fbBtn:hover{color:var(--accent);border-color:var(--accent)}
+.hback{background:none;border:0;padding:0 2px 0 0;margin-right:-4px;font-size:1.6rem;line-height:1;color:var(--sec,var(--ink));align-self:center;cursor:pointer}
+.soon{opacity:.6}
 .pill.bug{color:var(--bad);border-color:currentColor} .pill.idea{color:var(--accent);border-color:currentColor}
 h2{font-family:var(--f-read);font-weight:600;font-size:1.2rem;margin:0;text-wrap:balance}
 .eyebrow{font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700}
@@ -73,8 +73,8 @@ label.field{display:flex;flex-direction:column;gap:4px;font-size:.88rem;color:va
 nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:8;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);padding-bottom:env(safe-area-inset-bottom,0px);padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
 nav.tabs button{background:none;border:0;padding:10px 4px 12px;display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--muted);font-size:.78rem;font-weight:700}
 nav.tabs button svg{width:22px;height:22px}
-nav.tabs button[data-v="review"]{--tab:var(--accent);--tab-soft:var(--accent-soft)} nav.tabs button[data-v="stories"]{--tab:var(--teal);--tab-soft:var(--teal-soft)}
-nav.tabs button[data-v="adv"]{--tab:var(--amber);--tab-soft:var(--amber-soft)} nav.tabs button[data-v="words"]{--tab:var(--coral);--tab-soft:var(--coral-soft)}
+nav.tabs button[data-v="review"]{--tab:var(--accent);--tab-soft:var(--accent-soft)} nav.tabs button[data-v="play"]{--tab:var(--teal);--tab-soft:var(--teal-soft)}
+nav.tabs button[data-v="words"]{--tab:var(--coral);--tab-soft:var(--coral-soft)}
 nav.tabs button svg{padding:3px 10px;border-radius:999px}
 nav.tabs button[aria-current="page"]{color:var(--tab,var(--accent))} nav.tabs button[aria-current="page"] svg{background:var(--tab-soft,var(--accent-soft))}
 
@@ -229,6 +229,8 @@ details summary{cursor:pointer;font-weight:700}
   <symbol id="i-stop" viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="1.5"/></symbol>
   <symbol id="i-turtle" viewBox="0.8 5.2 22.4 14.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 15.5c0-4.2 3.1-7.5 7.5-7.5s7.5 3.3 7.5 7.5z"/><path d="M6.8 15.5c.5-2.4 2-3.8 3.7-3.8s3.2 1.4 3.7 3.8"/><path d="M18 14.5c.4-1.6 1.3-2.5 2.6-2.5a1.4 1.4 0 0 1 0 2.8H18"/><path d="M6 15.5v2.5M15 15.5v2.5"/></symbol>
   <symbol id="i-mute" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9l5 6M21 9l-5 6"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9z"/><path d="M19 16v4M17 18h4"/></symbol>
+  <symbol id="i-bang" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.2"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
   <symbol id="i-speak" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></symbol>
 </svg>
@@ -291,10 +293,6 @@ details summary{cursor:pointer;font-weight:700}
       <button class="btn primary block" id="startBtn">Start review</button>
       <p class="muted" id="nextNote" style="margin:0"></p>
       <button class="btn block" id="moreNewBtn" hidden></button>
-      <div class="panel stack edge hue-teal">
-        <div class="row" style="justify-content:space-between"><h2>Emparejar</h2><span class="muted" style="font-size:.85rem">Match pairs · doesn't affect your schedule</span></div>
-        <button class="btn" id="matchBtn">Play a round</button>
-      </div>
       <div class="panel stack edge hue-amber">
         <div class="row" style="justify-content:space-between"><h2>Conjugar</h2><span class="muted" style="font-size:.85rem">Present tense · doesn't affect your schedule</span></div>
         <button class="btn" id="conjBtn">Practice 10 forms</button>
@@ -310,13 +308,35 @@ details summary{cursor:pointer;font-weight:700}
       </details>
     </div>
     <div id="revSession" class="stack" hidden></div>
-    <div id="matchView" class="stack" hidden></div>
     <div id="conjView" class="stack" hidden></div>
+  </section>
+
+  <!-- RECREO: the fun sub-apps -->
+  <section id="v-play" hidden>
+    <header class="top"><h1>Recreo</h1><span class="sub">Games and stories in your words</span></header>
+    <div id="playHome" class="stack">
+      <div class="panel stack edge hue-good">
+        <div class="row" style="justify-content:space-between"><h2>Emparejar</h2><span class="muted" style="font-size:.85rem">Match pairs · doesn't affect your schedule</span></div>
+        <button class="btn" id="matchBtn">Play a round</button>
+      </div>
+      <div class="panel stack edge hue-teal">
+        <div class="row" style="justify-content:space-between"><h2>Cuentos</h2><span class="muted" style="font-size:.85rem">Stories inside your words</span></div>
+        <button class="btn" data-go="stories">Read or write a story</button>
+      </div>
+      <div class="panel stack edge hue-amber">
+        <div class="row" style="justify-content:space-between"><h2>Aventura</h2><span class="muted" style="font-size:.85rem">You choose what happens</span></div>
+        <button class="btn" data-go="adv">Play an adventure</button>
+      </div>
+      <div class="panel stack edge hue-coral soon">
+        <div class="row" style="justify-content:space-between"><h2>Canción</h2><span class="muted" style="font-size:.85rem">A song in your words · coming soon</span></div>
+      </div>
+    </div>
+    <div id="matchView" class="stack" hidden></div>
   </section>
 
   <!-- STORIES -->
   <section id="v-stories" hidden>
-    <header class="top"><h1>Cuentos</h1><span class="sub">Stories inside your words</span></header>
+    <header class="top"><button class="hback" data-go="play" aria-label="Back to Recreo">‹</button><h1>Cuentos</h1><span class="sub">Stories inside your words</span></header>
     <div id="storyHome" class="stack">
       <div class="panel stack" id="genPanel">
         <h2>Write me a story</h2>
@@ -341,7 +361,7 @@ details summary{cursor:pointer;font-weight:700}
 
   <!-- ADVENTURE -->
   <section id="v-adv" hidden>
-    <header class="top"><h1>Aventura</h1><span class="sub">You choose what happens</span></header>
+    <header class="top"><button class="hback" data-go="play" aria-label="Back to Recreo">‹</button><h1>Aventura</h1><span class="sub">You choose what happens</span></header>
     <div id="advBody" class="stack"></div>
   </section>
 
@@ -414,12 +434,11 @@ details summary{cursor:pointer;font-weight:700}
   </section>
 </div>
 
-<button class="fbBtn" hidden data-feedback aria-label="Report a bug or share an idea" title="Report a bug or share an idea">!</button>
 <nav class="tabs" aria-label="Sections" hidden>
   <button data-v="review" aria-current="page"><svg><use href="#i-cards"/></svg>Repaso</button>
-  <button data-v="stories"><svg><use href="#i-book"/></svg>Cuentos</button>
-  <button data-v="adv"><svg><use href="#i-path"/></svg>Aventura</button>
+  <button data-v="play"><svg><use href="#i-spark"/></svg>Recreo</button>
   <button data-v="words"><svg><use href="#i-list"/></svg>Palabras</button>
+  <button data-feedback aria-label="Report a bug or share an idea" title="Report a bug or share an idea"><svg><use href="#i-bang"/></svg>Mejorar</button>
 </nav>
 
 <div class="scrim" id="scrim" hidden></div>
@@ -1027,13 +1046,15 @@ function bindReader(host, sents){
 }
 
 /* ---------- tabs ---------- */
-const views = { review: "#v-review", stories: "#v-stories", adv: "#v-adv", words: "#v-words", admin: "#v-admin" };
+const views = { review: "#v-review", play: "#v-play", stories: "#v-stories", adv: "#v-adv", words: "#v-words", admin: "#v-admin" };
+const tabOf = v => v === "stories" || v === "adv" ? "play" : v;   // Cuentos and Aventura live under Recreo
 let curTab = "review";
 function show(v){
-  stopSpeech(); curTab = v; $("#v-login").hidden = true; $("#bootMsg").hidden = true; document.querySelector("nav.tabs").hidden = false; $(".fbBtn").hidden = false;
+  stopSpeech(); curTab = v; $("#v-login").hidden = true; $("#bootMsg").hidden = true; document.querySelector("nav.tabs").hidden = false;
   Object.entries(views).forEach(([k, sel]) => $(sel).hidden = k !== v);
-  document.querySelectorAll("nav.tabs button").forEach(b => { if (b.dataset.v === v) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
+  document.querySelectorAll("nav.tabs button").forEach(b => { if (b.dataset.v && b.dataset.v === tabOf(v)) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
   if (v === "review") renderReviewHome();
+  if (v === "play") renderPlayHome();
   if (v === "stories") renderStoryHome();
   if (v === "adv") renderAdv();
   if (v === "words") renderWords();
@@ -1041,7 +1062,9 @@ function show(v){
   else try { localStorage.setItem(LS+":tab", v); } catch (e) {}
   window.scrollTo(0, 0);
 }
-document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => show(b.dataset.v));
+document.querySelectorAll("nav.tabs button[data-v]").forEach(b => b.onclick = () => show(b.dataset.v));
+document.addEventListener("click", e => { const g = e.target.closest("[data-go]"); if (g) show(g.dataset.go); });
+function renderPlayHome(){ $("#matchView").hidden = true; $("#playHome").hidden = false; }
 
 /* ---------- REVIEW ---------- */
 function stats(){
@@ -1094,7 +1117,7 @@ function renderBlock(){
   $("#blockEta").textContent = eta;
 }
 function renderReviewHome(){
-  $("#revSession").hidden = true; $("#matchView").hidden = true; $("#conjView").hidden = true; $("#revHome").hidden = false;
+  $("#revSession").hidden = true; $("#conjView").hidden = true; $("#revHome").hidden = false;
   renderBlock();
   const s = stats();
   $("#revSub").textContent = `${s.learned} word${s.learned === 1 ? "" : "s"} learned`;
@@ -1208,7 +1231,7 @@ function startMatch(){
   const pick = src.sort(() => Math.random()-0.5).slice(0, 5);
   const L = pick.map(w => ({ id: w.id, t: w.es })).sort(() => Math.random()-0.5);
   const R = pick.map(w => ({ id: w.id, t: w.en.split(/[,;]/)[0] })).sort(() => Math.random()-0.5);
-  $("#revHome").hidden = true; $("#matchView").hidden = false;
+  $("#playHome").hidden = true; $("#matchView").hidden = false;
   const box = $("#matchView");
   box.innerHTML = `<div class="row" style="justify-content:space-between"><button class="btn ghost small" id="mBack">Back</button><span class="row" style="gap:10px"><span class="muted" style="font-size:.85rem" id="mInfo">Tap a Spanish word, then its meaning</span><button class="iconbtn" id="mMute" aria-pressed="${!!S.settings.matchMute}" aria-label="Voice in this game"><svg><use href="#${S.settings.matchMute ? "i-mute" : "i-speak"}"/></svg></button></span></div><div class="match" id="mGrid"></div>`;
   $("#mMute").onclick = () => { S.settings.matchMute = !S.settings.matchMute; save(); $("#mMute").setAttribute("aria-pressed", !!S.settings.matchMute); $("#mMute").querySelector("use").setAttribute("href", S.settings.matchMute ? "#i-mute" : "#i-speak"); if (S.settings.matchMute) stopSpeech(); };
@@ -1223,7 +1246,7 @@ function startMatch(){
       if (!left) $("#mInfo").textContent = misses ? `Done · ${misses} miss${misses === 1 ? "" : "es"}` : "Done · no misses", grid.insertAdjacentHTML("afterend", `<button class="btn primary block" id="mAgain">Another round</button>`), $("#mAgain").onclick = startMatch;
     } else { misses++; const a = sel; a.classList.add("no"); b.classList.add("no"); setTimeout(() => { a.classList.remove("no","on"); b.classList.remove("no"); }, 500); sel = null; }
   };
-  $("#mBack").onclick = renderReviewHome;
+  $("#mBack").onclick = renderPlayHome;
 }
 
 /* ---------- Conjugar: present tense of the most common verbs ---------- */
@@ -1974,7 +1997,7 @@ $("#restoreBtn").onclick = async () => {
 function showLogin(){
   S = null;
   Object.values(views).forEach(sel => $(sel).hidden = true);
-  document.querySelector("nav.tabs").hidden = true; $(".fbBtn").hidden = true; $("#bootMsg").hidden = true; closeSheet();
+  document.querySelector("nav.tabs").hidden = true; $("#bootMsg").hidden = true; closeSheet();
   $("#v-login").hidden = false;
 }
 async function signIn(token){

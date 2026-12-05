@@ -21,6 +21,10 @@ for reading, Atkinson Hyperlegible for UI, violet accent. Keep the design as it 
 ## Layout
 
 - `index.html` is the whole app: markup, CSS and one `<script>`. No build step, no framework.
+  The tab bar is Repaso · Recreo · Palabras · Mejorar. Recreo (`#v-play`) is the hub for the fun
+  sub-apps: Emparejar plays inside it, Cuentos (`stories`) and Aventura (`adv`) are their own views
+  with a ‹ back arrow, and `tabOf()` keeps Recreo lit while they are open. Mejorar is the `!`: it
+  opens the bug/idea sheet, not a view.
 - `freq.json` is the 3,000 most common Spanish lemmas in frequency order (`r` rank, `es` headword
 with article, `en`, `pos`, `g`), built from OpenSubtitles lemma counts (hermitdave/FrequencyWords
 via doozan/spanish_data, CC BY-SA) with glosses generated for this app. The app reads it once at
