@@ -1706,7 +1706,7 @@ Reply with only JSON: {"title": Spanish title, "titleEn": English title, "sectio
     const d = await AI.json(prompt, { cache: false, onText: ({ text }) => { const p = $("#sgp"); if (p) p.textContent = `Writing lyrics… ${text.length.toLocaleString()} characters`; } });
     const sections = (Array.isArray(d?.sections) ? d.sections : []).map(x => ({ label: String(x?.label || ""), lines: (Array.isArray(x?.lines) ? x.lines : []).filter(l => l && typeof l.es === "string" && l.es.trim()).map(l => ({ es: l.es.trim(), en: String(l.en || "") })) })).filter(x => x.lines.length);
     if (!sections.length) throw { code: "invalid_json" };
-    songDraft = { title: String(d.title || "Canción"), titleEn: String(d.titleEn || topic), topic, style: styleName, sections };
+    songDraft = { key: "g" + Date.now(), title: String(d.title || "Canción"), titleEn: String(d.titleEn || topic), topic, style: styleName, sections };
     status.innerHTML = ""; showDraft();
   } catch (e) { status.innerHTML = `<p class="err">${esc(errCopy(e))}</p>`; }
   songWriting = false; $("#songWrite").disabled = !AI;
@@ -1722,7 +1722,7 @@ function showDraft(){
     <h2 style="margin:0">${esc(sg.title)}</h2><p class="muted" style="margin:0">${esc(sg.titleEn)} · ${esc(sg.style)}</p>
     ${lyricsHtml(sg)}
     <div class="row"><button class="btn primary" id="sgMake">Make the song</button><button class="btn ghost" id="sgRedo">Rewrite</button></div>
-    <p class="muted" style="margin:0;font-size:.85rem">Suno makes two takes on your Suno account and uses your Suno credits.</p>
+    <p class="muted" style="margin:0;font-size:.85rem">Suno makes two takes on your Suno account, filed in a Palabras workspace there, and uses your Suno credits.</p>
     <div id="sgStatus"></div>`;
   $("#sgBack").onclick = () => { songDraft = null; renderSongHome(); };
   $("#sgEn").onclick = e => { const on = $("#sgLyrics").classList.toggle("showEn"); e.target.setAttribute("aria-pressed", on); e.target.textContent = on ? "Hide English" : "Show English"; };
@@ -1730,12 +1730,13 @@ function showDraft(){
   $("#sgMake").onclick = async ev => {
     ev.target.disabled = true; $("#sgRedo").disabled = true;
     $("#sgStatus").innerHTML = `<div class="progress"><span class="spin"></span><span>Sending to Suno…</span></div>`;
-    const id = "g" + Date.now();
+    const id = sg.key;   // also Suno's idempotency key, so tapping again after an error never pays twice
     try {
       const style = `${SONG_STYLES.find(x => x[0] === sg.style)?.[1] || ""}, ${SONG_CLEAR}`;
       const r = await api("song", { title: sg.title, style, lyrics: songText(sg), key: id });
       if (!r.ids?.length) throw { code: "http_502" };
-      S.songs.push({ id, ...sg, clips: r.ids.map(c => ({ id: c, status: "submitted" })), created: Date.now() });
+      const { key, ...draft } = sg;
+      S.songs.push({ id, ...draft, clips: r.ids.map(c => ({ id: c, status: "submitted" })), created: Date.now() });
       if (S.songs.length > 60) S.songs.shift();
       songDraft = null; saveNow(); openSong(id);
     } catch (e) {
@@ -1745,12 +1746,13 @@ function showDraft(){
 }
 const songReady = c => c.status === "streaming" || c.status === "complete";
 const songDone = c => c.status === "complete" || c.status === "error";
-function stopSongs(){ document.querySelectorAll("#songView audio").forEach(a => a.pause()); }
+function stopSongs(){}
 function openSong(id){
   clearTimeout(songPoll);
   const sg = S.songs.find(x => x.id === id); if (!sg) return renderSongHome();
   $("#songHome").hidden = true; const box = $("#songView"); box.hidden = false;
-  const take = (c, i) => `<div class="take panel" data-clip="${esc(c.id)}"><div class="row" style="justify-content:space-between"><b>Take ${i + 1}</b><span class="muted" style="font-size:.85rem">${c.status === "error" ? "Suno couldn't make this take" : songReady(c) ? (c.duration ? fmtDur(c.duration) : "") : `<span class="spin"></span> making it, usually a minute or two`}</span></div>${songReady(c) ? `<audio controls preload="none" src="api/song/stream?id=${encodeURIComponent(c.id)}"></audio>` : ""}</div>`;
+  // Suno doesn't let other apps stream its songs, so a take plays on suno.com (or in the Suno app), signed in as the learner
+  const take = (c, i) => `<div class="take panel" data-clip="${esc(c.id)}"><div class="row" style="justify-content:space-between;gap:10px">${c.image && songReady(c) ? `<img src="${esc(c.image)}" alt="" width="48" height="48" style="border-radius:8px;flex:none">` : ""}<span style="flex:1"><b>Take ${i + 1}</b><br><span class="muted" style="font-size:.85rem">${c.status === "error" ? "Suno couldn't make this take" : songReady(c) ? (c.duration ? fmtDur(c.duration) : "ready") : `<span class="spin"></span> making it, usually a minute or two`}</span></span>${songReady(c) ? `<a class="btn primary small" href="${esc(c.url || "https://suno.com/song/" + c.id)}" target="_blank" rel="noopener">Play on Suno</a>` : ""}</div></div>`;
   box.innerHTML = `
     <div class="row" style="justify-content:space-between"><button class="btn ghost small" id="sgBack">‹ Songs</button>
       <span class="row"><button class="btn small" id="sgEn" aria-pressed="false">Show English</button><button class="iconbtn" id="sgDel" aria-label="Delete song"><svg><use href="#i-trash"/></svg></button></span></div>
@@ -1775,12 +1777,11 @@ async function pollSong(id){
     let changed = false;
     for (const c of r.clips || []) {
       const mine = sg.clips.find(x => x.id === c.id); if (!mine) continue;
-      if (mine.status !== c.status || (c.duration && mine.duration !== c.duration)) { Object.assign(mine, { status: c.status, duration: c.duration || mine.duration }); changed = true; }
+      if (mine.status !== c.status || (c.duration && mine.duration !== c.duration) || (c.image && !mine.image)) { Object.assign(mine, { status: c.status, duration: c.duration || mine.duration, image: c.image || mine.image, url: c.url || mine.url }); changed = true; }
     }
     if (changed) save();
     const visible = !$("#songView").hidden && $("#songView [data-clip]");
-    const playing = [...document.querySelectorAll("#songView audio")].some(a => !a.paused);
-    if (changed && visible && !playing) return openSong(id);
+    if (changed && visible) return openSong(id);
     if (!sg.clips.every(songDone)) songPoll = setTimeout(() => pollSong(id), 6000);
   } catch (e) {
     const st = $("#sgStatus"); if (st) st.innerHTML = `<p class="err">${esc(songErr(e))}</p>`;

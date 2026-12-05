@@ -583,17 +583,51 @@ def suno_rpc(con, uid, method, params):
 def suno_tool(con, uid, name, args):
     """Call one Suno MCP tool and return its result as a dict (structured content, else the text parsed as JSON)."""
     res = suno_rpc(con, uid, "tools/call", {"name": name, "arguments": args})
-    text = "".join(c.get("text", "") for c in res.get("content") or [] if c.get("type") == "text")
+    blocks = [c.get("text", "") for c in res.get("content") or [] if c.get("type") == "text"]
+    text = "\n".join(blocks)
     if res.get("isError"):
         low = text.lower()
         code = "suno_credits" if ("insufficient" in low or "quota" in low or "402" in low) else "suno_refused"
         raise SunoError(code, text[:300])
     if isinstance(res.get("structuredContent"), dict):
         return res["structuredContent"]
+    out = {}
+    for b in blocks:   # a reply can carry several text blocks; each JSON object one is merged, earlier keys win
+        try:
+            v = json.loads(b)
+        except ValueError:
+            continue
+        if isinstance(v, dict):
+            for k, val in v.items():
+                out.setdefault(k, val)
+    return out or {"text": text}
+
+
+def suno_workspace(con, uid):
+    """The learner's "Palabras" workspace in Suno, where every song made in the app is filed. Created on first use."""
+    key = f"suno_ws:{uid}"
+    ws = kv_get(con, key)
+    if ws:
+        return ws
     try:
-        return json.loads(text)
-    except ValueError:
-        return {"text": text}
+        found = suno_tool(con, uid, "workspaces-list", {"query": "Palabras"})
+        ws = next((w.get("id") for w in found.get("workspaces") or [] if (w.get("name") or "").strip().lower() == "palabras"), None)
+        if not ws:
+            made = suno_tool(con, uid, "workspaces-create", {"name": "Palabras", "description": "Songs made in Palabras from the words I know"})
+            ws = made.get("id") or (made.get("workspace") or {}).get("id")
+    except SunoError as e:
+        sys.stderr.write(f"suno workspace: {e}\n")
+        return None
+    if ws:
+        kv_set(con, key, ws)
+    return ws
+
+
+def clip_ids(out):
+    ids = out.get("clip_ids") or [c.get("id") for c in out.get("clips") or [] if isinstance(c, dict)]
+    if not ids and out.get("id") and out.get("status"):
+        ids = [out["id"]]
+    return [i for i in ids if isinstance(i, str) and re.fullmatch(r"[0-9a-f-]{36}", i)]
 
 
 SONG_STATUS = ("submitted", "queued", "streaming", "complete", "error")
@@ -707,8 +741,6 @@ class Handler(BaseHTTPRequestHandler):
                     return self.redirect(PUBLIC + "/#suno=unavailable")
             if path == "/api/song":
                 return self.song_status(con, user)
-            if path == "/api/song/stream":
-                return self.song_stream(con, user)
             if path == "/api/stamp":
                 return self.send_json({"stamp": con.execute("SELECT stamp FROM users WHERE id = ?", (user[0],)).fetchone()[0]})
             self.send_json({"error": "not_found"}, 404)
@@ -924,15 +956,24 @@ class Handler(BaseHTTPRequestHandler):
         lyrics, title, style = str(body.get("lyrics") or ""), str(body.get("title") or "")[:200], str(body.get("style") or "")[:900]
         if not lyrics.strip() or len(lyrics) > 5000:
             return self.send_json({"error": "bad_request"}, 400)
-        args = {"lyrics": lyrics, "title": title, "style": style}
-        if body.get("key"):
-            args["idempotency_key"] = str(body["key"])[:200]
+        args = {"lyrics": lyrics, "title": title, "style": style,
+                # the app's key for this draft: a retry replays the first request instead of making (and charging for) new songs
+                "idempotency_key": str(body.get("key") or secrets.token_hex(8))[:200]}
         try:
+            ws = suno_workspace(con, user[0])
+            if ws:
+                args["workspace_id"] = ws
             out = suno_tool(con, user[0], "audio-create", args)
+            ids = clip_ids(out)
+            if not ids:
+                self.log_message("suno audio-create reply without ids: %s", json.dumps(out, ensure_ascii=False)[:800])
+                out = suno_tool(con, user[0], "audio-create", args)
+                ids = clip_ids(out)
         except (SunoError, urllib.error.URLError, TimeoutError, KeyError, ValueError) as e:
             return self.suno_fail(e)
-        ids = out.get("clip_ids") or ([out["id"]] if out.get("id") else [])
-        self.log_message("song for %s: %s", user[1], ",".join(ids))
+        self.log_message("song for %s: %s", user[1], ",".join(ids) or "(no ids)")
+        if not ids:
+            return self.send_json({"error": "upstream_error", "detail": "no song ids in Suno's reply"}, 502)
         return self.send_json({"ids": ids})
 
     def song_status(self, con, user):
@@ -945,43 +986,6 @@ class Handler(BaseHTTPRequestHandler):
         except (SunoError, urllib.error.URLError, TimeoutError, KeyError, ValueError) as e:
             return self.suno_fail(e)
         return self.send_json({"clips": clips})
-
-    def song_stream(self, con, user):
-        """Play a learner's own song through the app: Suno's stream endpoint, with their token, passed straight through."""
-        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-        cid = (q.get("id") or [""])[0]
-        if not re.fullmatch(r"[0-9a-f-]{36}", cid):
-            return self.send_json({"error": "bad_request"}, 400)
-        try:
-            token = suno_token(con, user[0])
-        except (SunoError, urllib.error.URLError) as e:
-            return self.suno_fail(e)
-        h = {"Authorization": "Bearer " + token, "User-Agent": "palabras"}
-        if self.headers.get("Range"):
-            h["Range"] = self.headers["Range"]
-        try:
-            up = urllib.request.urlopen(urllib.request.Request(f"{SUNO_API}/v0/audio/{cid}/stream", headers=h), timeout=60)
-        except urllib.error.HTTPError as e:
-            self.log_message("suno stream %s: %s", e.code, e.read()[:300].decode(errors="replace"))
-            return self.send_json({"error": "upstream_error", "status": e.code}, 502)
-        except (urllib.error.URLError, TimeoutError) as e:
-            return self.suno_fail(e)
-        with up:
-            self.send_response(up.status)
-            for k in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
-                if up.headers.get(k):
-                    self.send_header(k, up.headers[k])
-            self.send_header("Cache-Control", "private, no-store")
-            self.end_headers()
-            try:
-                while True:
-                    chunk = up.read(65536)
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
-            except (BrokenPipeError, ConnectionResetError):
-                pass
-        self.close_connection = True
 
     def ai(self, con, user, body):
         prompt = str(body.get("prompt") or "")
