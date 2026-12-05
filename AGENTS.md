@@ -43,7 +43,7 @@ All learner data is one object, `S`: `words` (keyed by `keyOf(es)`, which drops 
 word shows the `r` card and the `p` card follows right away, so N new words is 2N cards and the
 daily cap counts words; a verb in `VERBS` also gets five present-tense form cards `<key>|c0`…`|c4`, one per `PRON` person, infinitive + person → form), `log` (review history), `newDay`, `settings` (including `voice`,
 `speed` and `newOrder`: `freq` takes new words by frequency rank, `added` in the order they were
-added), `stories`, `adv` (the current adventure), `conj` (per verb-and-pronoun right/wrong counts
+added), `stories`, `adv` (the current adventure), `songs` (Canción: title, style, lyric sections with English per line, and the Suno take ids and status), `conj` (per verb-and-pronoun right/wrong counts
 from the Conjugar drill, used only to pick weak forms) and `skip` (common-list words the learner
 deleted or skipped, so they are not introduced again).
 
@@ -85,11 +85,13 @@ All under the app's base path; everything except `/`, `/health` and `api/login` 
 | `GET api/voices`, `GET api/tts` | Voice list; an mp3 for `t` (text), `v` (voice id), `s` (speed). |
 | `POST api/request` | Public: ask for an account by email. Rate-limited per IP; same reply whether or not the email is known. |
 | `POST api/feedback` | A bug report or idea: `kind` (`bug`/`idea`), `text`, and `context` (screen, story, card, browser, size, voice). 50 per learner per day. |
+| `GET api/suno/connect`, `GET /suno/callback`, `POST api/suno/disconnect` | The learner's own Suno sign-in: OAuth with PKCE against Suno's MCP server (`api.suno.com/mcp`). The app registers itself once per redirect URI (dynamic client registration, client id in `kv`); the callback lands on `#suno=ok` (or `declined` / `expired` / `failed` / `unavailable`). `api/me` says `suno: true` once connected. |
+| `POST api/song`, `GET api/song?ids=`, `GET api/song/stream?id=` | Canción, for connected learners only: `audio-create` with the lyrics, style and title (two takes, on the learner's Suno credits); `audio-retrieve` for each take's status; the take's audio passed straight through from Suno's `/v0/audio/{id}/stream` with Range support, never stored. 409 = sign in to Suno again, 402 = out of credits. `server.py suno-tools NAME` lists the tools a learner's sign-in can use. |
 | `GET api/admin/users`, `POST api/admin/<action>` | Admins only. Returns accounts and reports. Account actions: `activate`, `link`, `revoke`, `disable`, `enable`, `decline`, `email`, `add`; report actions: `close`, `reopen`. |
 
 Tables: `users` (with `email`, `status` = pending / active / disabled, and `admin`), `tokens` (sha256 of each login token; only an active user's tokens work), `items` (one row per word, card, story
 or meta key, holding its JSON), `log`, `feedback` (reports and ideas with their context and open/closed status; `server.py feedback` prints them as JSON Lines), and `ai_usage` (Claude calls, tokens and ElevenLabs
-characters per learner per day).
+characters per learner per day). `suno_auth` holds each learner's Suno access and refresh tokens (refreshed a minute before expiry; a refused refresh deletes the row, so the learner reconnects), `suno_pending` the PKCE verifier per sign-in, and `kv` small app-wide values.
 
 ## Accounts
 

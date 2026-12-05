@@ -12,12 +12,16 @@ and proxies Claude so the browser never holds an API key.
     python3 server.py export NAME     print NAME's state as a backup (same shape as the app's Copy backup)
     python3 server.py import NAME     replace NAME's state from a backup on stdin
     python3 server.py review NAME     check every one of NAME's cards with Claude; stores the findings for the app
+    python3 server.py suno-tools NAME list the Suno MCP tools NAME's Suno sign-in can use
+    python3 server.py suno-call NAME TOOL JSON   call one Suno MCP tool as NAME and print the result
 
 Environment: PV_DB (sqlite path), PV_PUBLIC (public URL of the app, for links),
 PV_BASE (path prefix behind the proxy, for the cookie), ANTHROPIC_API_KEY,
 PV_AI_DAILY (Claude calls per learner per day), ELEVENLABS_API_KEY,
-PV_TTS_WORD_MODEL / PV_TTS_LONG_MODEL (ElevenLabs models for single words / sentences).
+PV_TTS_WORD_MODEL / PV_TTS_LONG_MODEL (ElevenLabs models for single words / sentences),
+PV_SUNO_MCP (Suno's MCP server, default https://api.suno.com/mcp; learners sign in to Suno themselves).
 """
+import base64
 import gzip
 import hashlib
 import json
@@ -149,6 +153,9 @@ def init_db():
     CREATE TABLE IF NOT EXISTS items (user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, id TEXT NOT NULL, json TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY (user_id, kind, id));
     CREATE TABLE IF NOT EXISTS log (user_id INTEGER NOT NULL REFERENCES users(id), t INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY (user_id, t));
     CREATE TABLE IF NOT EXISTS ai_usage (user_id INTEGER NOT NULL REFERENCES users(id), day TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0, in_tok INTEGER NOT NULL DEFAULT 0, out_tok INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, day));
+    CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS suno_auth (user_id INTEGER PRIMARY KEY REFERENCES users(id), access TEXT NOT NULL, refresh TEXT, expires INTEGER NOT NULL, scope TEXT NOT NULL DEFAULT '', connected INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS suno_pending (state TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), verifier TEXT NOT NULL, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS feedback (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, text TEXT NOT NULL, context TEXT NOT NULL DEFAULT '{}', created INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'open', closed INTEGER);
     """)
     if "tts_chars" not in [r[1] for r in con.execute("PRAGMA table_info(ai_usage)")]:
@@ -263,7 +270,7 @@ def state_items(S):
     for st in S.get("stories") or []:
         if isinstance(st, dict) and st.get("id"):
             out.append(("story", str(st["id"]), json.dumps(st, ensure_ascii=False)))
-    for k in ("settings", "newDay", "adv", "conj", "skip", "review"):
+    for k in ("settings", "newDay", "adv", "conj", "skip", "review", "songs"):
         if k in S:
             out.append(("meta", k, json.dumps(S[k], ensure_ascii=False)))
     return out
@@ -367,6 +374,237 @@ def review_all(client, S, progress=None):
     return {"at": now_ms(), "checked": len(words), "items": items}
 
 
+# ---------- Suno: each learner signs in to their own Suno account ----------
+# Suno's hosted MCP server (api.suno.com/mcp) with OAuth: dynamic client registration, PKCE, refresh tokens.
+# Songs are made on the learner's own Suno credits; the app keeps only their tokens and the song ids.
+
+SUNO_MCP = os.environ.get("PV_SUNO_MCP", "https://api.suno.com/mcp")
+SUNO_API = SUNO_MCP.rsplit("/mcp", 1)[0]
+SUNO_SCOPES = "api:v0 credits:spend library:read library:write profile:read offline_access"
+MCP_VERSION = "2026-07-28"
+SUNO_REDIRECT = PUBLIC + "/suno/callback"
+_suno_meta = {}
+_mcp_sessions = {}          # user id → (session id or None, protocol version)
+_suno_lock = threading.Lock()
+
+
+class SunoError(Exception):
+    def __init__(self, code, detail=""):
+        super().__init__(f"{code}: {detail}")
+        self.code, self.detail = code, detail
+
+
+def http_json(url, data=None, form=None, headers=None, method=None, timeout=60):
+    h = {"Accept": "application/json", "User-Agent": "palabras"}
+    body = None
+    if form is not None:
+        body = urllib.parse.urlencode(form).encode()
+        h["Content-Type"] = "application/x-www-form-urlencoded"
+    elif data is not None:
+        body = json.dumps(data).encode()
+        h["Content-Type"] = "application/json"
+    h.update(headers or {})
+    with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=h, method=method), timeout=timeout) as r:
+        return json.load(r)
+
+
+def suno_meta():
+    """Suno's OAuth endpoints, found from the MCP server's protected-resource metadata. Cached for the process."""
+    with _suno_lock:
+        if not _suno_meta:
+            u = urllib.parse.urlsplit(SUNO_MCP)
+            prm = http_json(f"{u.scheme}://{u.netloc}/.well-known/oauth-protected-resource{u.path}")
+            issuer = prm["authorization_servers"][0]
+            iu = urllib.parse.urlsplit(issuer)
+            _suno_meta.update(http_json(f"{iu.scheme}://{iu.netloc}/.well-known/oauth-authorization-server{iu.path}"))
+        return _suno_meta
+
+
+def kv_get(con, k):
+    row = con.execute("SELECT v FROM kv WHERE k = ?", (k,)).fetchone()
+    return row[0] if row else None
+
+
+def kv_set(con, k, v):
+    with con:
+        con.execute("INSERT INTO kv (k, v) VALUES (?,?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", (k, v))
+
+
+def suno_client_id(con):
+    """Register this app with Suno once per redirect URI (dynamic client registration) and remember the client id."""
+    key = "suno_client:" + SUNO_REDIRECT
+    cid = kv_get(con, key)
+    if cid:
+        return cid
+    reg = http_json(suno_meta()["registration_endpoint"], data={
+        "client_name": "Palabras", "client_uri": PUBLIC + "/", "redirect_uris": [SUNO_REDIRECT],
+        "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"],
+        "token_endpoint_auth_method": "none", "scope": SUNO_SCOPES})
+    kv_set(con, key, reg["client_id"])
+    return reg["client_id"]
+
+
+def suno_authorize_url(con, uid):
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    state = secrets.token_urlsafe(24)
+    with con:
+        con.execute("DELETE FROM suno_pending WHERE created < ?", (now_ms() - 3600000,))
+        con.execute("INSERT INTO suno_pending (state, user_id, verifier, created) VALUES (?,?,?,?)", (state, uid, verifier, now_ms()))
+    q = {"response_type": "code", "client_id": suno_client_id(con), "redirect_uri": SUNO_REDIRECT, "scope": SUNO_SCOPES,
+         "state": state, "code_challenge": challenge, "code_challenge_method": "S256", "resource": SUNO_MCP}
+    return suno_meta()["authorization_endpoint"] + "?" + urllib.parse.urlencode(q)
+
+
+def suno_save_tokens(con, uid, tok):
+    with con:
+        con.execute("INSERT INTO suno_auth (user_id, access, refresh, expires, scope, connected) VALUES (?,?,?,?,?,?) "
+                    "ON CONFLICT (user_id) DO UPDATE SET access = excluded.access, refresh = COALESCE(excluded.refresh, suno_auth.refresh), "
+                    "expires = excluded.expires, scope = excluded.scope",
+                    (uid, tok["access_token"], tok.get("refresh_token"), now_ms() + int(tok.get("expires_in") or 3600) * 1000,
+                     tok.get("scope") or SUNO_SCOPES, now_ms()))
+
+
+def suno_finish(con, state, code):
+    row = con.execute("SELECT user_id, verifier FROM suno_pending WHERE state = ? AND created > ?", (state, now_ms() - 3600000)).fetchone()
+    if not row:
+        raise SunoError("bad_state")
+    with con:
+        con.execute("DELETE FROM suno_pending WHERE state = ?", (state,))
+    uid, verifier = row
+    tok = http_json(suno_meta()["token_endpoint"], form={
+        "grant_type": "authorization_code", "code": code, "redirect_uri": SUNO_REDIRECT,
+        "client_id": suno_client_id(con), "code_verifier": verifier, "resource": SUNO_MCP})
+    suno_save_tokens(con, uid, tok)
+    _mcp_sessions.pop(uid, None)
+    return uid
+
+
+def suno_connected(con, uid):
+    return con.execute("SELECT 1 FROM suno_auth WHERE user_id = ?", (uid,)).fetchone() is not None
+
+
+def suno_disconnect(con, uid):
+    row = con.execute("SELECT access, refresh FROM suno_auth WHERE user_id = ?", (uid,)).fetchone()
+    with con:
+        con.execute("DELETE FROM suno_auth WHERE user_id = ?", (uid,))
+    _mcp_sessions.pop(uid, None)
+    if row and suno_meta().get("revocation_endpoint"):
+        for t in (row[1], row[0]):
+            if t:
+                try:
+                    http_json(suno_meta()["revocation_endpoint"], form={"token": t, "client_id": suno_client_id(con)})
+                except Exception as e:  # revocation is a courtesy; the tokens are gone from here either way
+                    sys.stderr.write(f"suno revoke: {e}\n")
+
+
+def suno_token(con, uid):
+    """A live access token for this learner, refreshed when it is within a minute of expiring."""
+    row = con.execute("SELECT access, refresh, expires FROM suno_auth WHERE user_id = ?", (uid,)).fetchone()
+    if not row:
+        raise SunoError("suno_off")
+    access, refresh, expires = row
+    if expires > now_ms() + 60000:
+        return access
+    if not refresh:
+        raise SunoError("suno_expired")
+    try:
+        tok = http_json(suno_meta()["token_endpoint"], form={
+            "grant_type": "refresh_token", "refresh_token": refresh, "client_id": suno_client_id(con), "resource": SUNO_MCP})
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 401):   # refresh token revoked or expired: the learner has to sign in again
+            with con:
+                con.execute("DELETE FROM suno_auth WHERE user_id = ?", (uid,))
+            raise SunoError("suno_expired", e.read()[:200].decode(errors="replace"))
+        raise
+    suno_save_tokens(con, uid, tok)
+    return tok["access_token"]
+
+
+def mcp_post(token, msg, session=None, version=None):
+    """One JSON-RPC message to the MCP server over Streamable HTTP. Returns (reply or None, session id)."""
+    h = {"Authorization": "Bearer " + token, "Content-Type": "application/json",
+         "Accept": "application/json, text/event-stream", "User-Agent": "palabras"}
+    if session:
+        h["Mcp-Session-Id"] = session
+    if version:
+        h["MCP-Protocol-Version"] = version
+    req = urllib.request.Request(SUNO_MCP, data=json.dumps(msg).encode(), headers=h)
+    with urllib.request.urlopen(req, timeout=90) as r:
+        sid = r.headers.get("Mcp-Session-Id") or session
+        if "id" not in msg:
+            return None, sid
+        if (r.headers.get("Content-Type") or "").startswith("text/event-stream"):
+            for line in r:
+                line = line.decode().strip()
+                if line.startswith("data:"):
+                    try:
+                        ev = json.loads(line[5:])
+                    except ValueError:
+                        continue
+                    if ev.get("id") == msg["id"]:
+                        return ev, sid
+            raise SunoError("upstream_error", "no reply in stream")
+        return json.load(r), sid
+
+
+def mcp_session(token, uid):
+    if uid in _mcp_sessions:
+        return _mcp_sessions[uid]
+    init, sid = mcp_post(token, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": MCP_VERSION, "capabilities": {}, "clientInfo": {"name": "palabras", "version": "1"}}})
+    if "error" in init:
+        raise SunoError("upstream_error", json.dumps(init["error"]))
+    version = init["result"].get("protocolVersion") or MCP_VERSION
+    mcp_post(token, {"jsonrpc": "2.0", "method": "notifications/initialized"}, sid, version)
+    _mcp_sessions[uid] = (sid, version)
+    return _mcp_sessions[uid]
+
+
+def suno_rpc(con, uid, method, params):
+    token = suno_token(con, uid)
+    for attempt in (0, 1):
+        sid, version = mcp_session(token, uid)
+        try:
+            reply, _ = mcp_post(token, {"jsonrpc": "2.0", "id": secrets.randbelow(1 << 30) + 2, "method": method, "params": params}, sid, version)
+            break
+        except urllib.error.HTTPError as e:
+            _mcp_sessions.pop(uid, None)
+            if e.code == 404 and attempt == 0:   # the server dropped the session: start a new one
+                continue
+            if e.code == 401:
+                raise SunoError("suno_expired")
+            raise SunoError("upstream_error", f"{e.code} {e.read()[:300].decode(errors='replace')}")
+    if "error" in reply:
+        raise SunoError("upstream_error", json.dumps(reply["error"])[:300])
+    return reply["result"]
+
+
+def suno_tool(con, uid, name, args):
+    """Call one Suno MCP tool and return its result as a dict (structured content, else the text parsed as JSON)."""
+    res = suno_rpc(con, uid, "tools/call", {"name": name, "arguments": args})
+    text = "".join(c.get("text", "") for c in res.get("content") or [] if c.get("type") == "text")
+    if res.get("isError"):
+        low = text.lower()
+        code = "suno_credits" if ("insufficient" in low or "quota" in low or "402" in low) else "suno_refused"
+        raise SunoError(code, text[:300])
+    if isinstance(res.get("structuredContent"), dict):
+        return res["structuredContent"]
+    try:
+        return json.loads(text)
+    except ValueError:
+        return {"text": text}
+
+
+SONG_STATUS = ("submitted", "queued", "streaming", "complete", "error")
+
+
+def clip_view(c):
+    m = c.get("metadata") or {}
+    return {"id": c.get("id"), "status": c.get("status"), "title": c.get("title"), "duration": m.get("duration"),
+            "image": c.get("cover_image_url") or c.get("image_url"), "url": c.get("song_url"), "error": c.get("error")}
+
+
 # ---------- HTTP ----------
 
 class Handler(BaseHTTPRequestHandler):
@@ -431,6 +669,8 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if path == "/suno/callback":
+            return self.suno_callback()
         if not path.startswith("/api/"):
             return self.send_json({"error": "not_found"}, 404)
         con = db()
@@ -440,7 +680,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not user:
                     return self.send_json({"error": "signed_out"}, 401)
                 me = {"name": user[1], "ai": bool(os.environ.get("ANTHROPIC_API_KEY")),
-                      "tts": bool(os.environ.get("ELEVENLABS_API_KEY")), "admin": bool(user[2])}
+                      "tts": bool(os.environ.get("ELEVENLABS_API_KEY")), "admin": bool(user[2]),
+                      "suno": suno_connected(con, user[0])}
                 if user[2]:
                     me["pending"] = con.execute("SELECT COUNT(*) FROM users WHERE status = 'pending'").fetchone()[0]
                     me["reports"] = con.execute("SELECT COUNT(*) FROM feedback WHERE status = 'open'").fetchone()[0]
@@ -458,6 +699,16 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/state":
                 S, stamp, empty = load_state(con, user[0])
                 return self.send_json({"S": S, "stamp": stamp, "empty": empty})
+            if path == "/api/suno/connect":
+                try:
+                    return self.redirect(suno_authorize_url(con, user[0]))
+                except (urllib.error.URLError, KeyError, ValueError) as e:
+                    self.log_message("suno connect: %s", e)
+                    return self.redirect(PUBLIC + "/#suno=unavailable")
+            if path == "/api/song":
+                return self.song_status(con, user)
+            if path == "/api/song/stream":
+                return self.song_stream(con, user)
             if path == "/api/stamp":
                 return self.send_json({"stamp": con.execute("SELECT stamp FROM users WHERE id = ?", (user[0],)).fetchone()[0]})
             self.send_json({"error": "not_found"}, 404)
@@ -520,6 +771,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ai(con, user, body)
             if path == "/api/review":
                 return self.review(con, user, body)
+            if path == "/api/suno/disconnect":
+                suno_disconnect(con, uid)
+                return self.send_json({"ok": True})
+            if path == "/api/song":
+                return self.song_create(con, user, body)
             self.send_json({"error": "not_found"}, 404)
         finally:
             con.close()
@@ -628,6 +884,104 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(audio)))
         self.end_headers()
         self.wfile.write(audio)
+
+    def redirect(self, url):
+        self.send_response(302)
+        self.send_header("Location", url)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def suno_callback(self):
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        state, code = (q.get("state") or [""])[0], (q.get("code") or [""])[0]
+        if not code:
+            return self.redirect(PUBLIC + "/#suno=declined")
+        con = db()
+        try:
+            uid = suno_finish(con, state, code)
+            self.log_message("suno connected for user %s", uid)
+            return self.redirect(PUBLIC + "/#suno=ok")
+        except SunoError:
+            return self.redirect(PUBLIC + "/#suno=expired")
+        except (urllib.error.URLError, KeyError, ValueError) as e:
+            detail = e.read()[:300].decode(errors="replace") if isinstance(e, urllib.error.HTTPError) else ""
+            self.log_message("suno token exchange: %s %s", e, detail)
+            return self.redirect(PUBLIC + "/#suno=failed")
+        finally:
+            con.close()
+
+    def suno_fail(self, e):
+        if isinstance(e, SunoError):
+            if e.detail:
+                self.log_message("suno %s: %s", e.code, e.detail)
+            status = {"suno_off": 409, "suno_expired": 409, "suno_credits": 402, "suno_refused": 422}.get(e.code, 502)
+            return self.send_json({"error": e.code, "detail": e.detail[:300]}, status)
+        self.log_message("suno: %s", e)
+        return self.send_json({"error": "upstream_error"}, 502)
+
+    def song_create(self, con, user, body):
+        lyrics, title, style = str(body.get("lyrics") or ""), str(body.get("title") or "")[:200], str(body.get("style") or "")[:900]
+        if not lyrics.strip() or len(lyrics) > 5000:
+            return self.send_json({"error": "bad_request"}, 400)
+        args = {"lyrics": lyrics, "title": title, "style": style}
+        if body.get("key"):
+            args["idempotency_key"] = str(body["key"])[:200]
+        try:
+            out = suno_tool(con, user[0], "audio-create", args)
+        except (SunoError, urllib.error.URLError, TimeoutError, KeyError, ValueError) as e:
+            return self.suno_fail(e)
+        ids = out.get("clip_ids") or ([out["id"]] if out.get("id") else [])
+        self.log_message("song for %s: %s", user[1], ",".join(ids))
+        return self.send_json({"ids": ids})
+
+    def song_status(self, con, user):
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        ids = [i for i in (q.get("ids") or [""])[0].split(",") if re.fullmatch(r"[0-9a-f-]{36}", i)][:4]
+        if not ids:
+            return self.send_json({"error": "bad_request"}, 400)
+        try:
+            clips = [clip_view(suno_tool(con, user[0], "audio-retrieve", {"id": i})) for i in ids]
+        except (SunoError, urllib.error.URLError, TimeoutError, KeyError, ValueError) as e:
+            return self.suno_fail(e)
+        return self.send_json({"clips": clips})
+
+    def song_stream(self, con, user):
+        """Play a learner's own song through the app: Suno's stream endpoint, with their token, passed straight through."""
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        cid = (q.get("id") or [""])[0]
+        if not re.fullmatch(r"[0-9a-f-]{36}", cid):
+            return self.send_json({"error": "bad_request"}, 400)
+        try:
+            token = suno_token(con, user[0])
+        except (SunoError, urllib.error.URLError) as e:
+            return self.suno_fail(e)
+        h = {"Authorization": "Bearer " + token, "User-Agent": "palabras"}
+        if self.headers.get("Range"):
+            h["Range"] = self.headers["Range"]
+        try:
+            up = urllib.request.urlopen(urllib.request.Request(f"{SUNO_API}/v0/audio/{cid}/stream", headers=h), timeout=60)
+        except urllib.error.HTTPError as e:
+            self.log_message("suno stream %s: %s", e.code, e.read()[:300].decode(errors="replace"))
+            return self.send_json({"error": "upstream_error", "status": e.code}, 502)
+        except (urllib.error.URLError, TimeoutError) as e:
+            return self.suno_fail(e)
+        with up:
+            self.send_response(up.status)
+            for k in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
+                if up.headers.get(k):
+                    self.send_header(k, up.headers[k])
+            self.send_header("Cache-Control", "private, no-store")
+            self.end_headers()
+            try:
+                while True:
+                    chunk = up.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+        self.close_connection = True
 
     def ai(self, con, user, body):
         prompt = str(body.get("prompt") or "")
@@ -753,6 +1107,12 @@ def cli(args):
                         (uid, "meta", "review", json.dumps(review, ensure_ascii=False), now_ms()))
             bump(con, uid)
         print(f"# {len(review['items'])} of {review['checked']} cards flagged; saved for the app", file=sys.stderr)
+    elif cmd == "suno-tools" and len(args) == 2:
+        res = suno_rpc(con, user_by_name(con, args[1])[0], "tools/list", {})
+        for t in res.get("tools") or []:
+            print(f"{t['name']:28} {(t.get('description') or '').splitlines()[0][:90]}")
+    elif cmd == "suno-call" and len(args) == 4:
+        print(json.dumps(suno_tool(con, user_by_name(con, args[1])[0], args[2], json.loads(args[3])), ensure_ascii=False, indent=1))
     elif cmd == "import" and len(args) == 2:
         d = json.load(sys.stdin)
         with con:

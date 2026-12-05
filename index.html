@@ -51,7 +51,11 @@ header.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background
 header.top h1{font-family:var(--f-read);font-weight:600;font-size:1.5rem;margin:0;letter-spacing:-.01em;text-wrap:balance;color:var(--sec,var(--ink))}
 header.top .sub{color:var(--muted);font-size:.85rem;margin-left:auto;text-align:right}
 .hback{background:none;border:0;padding:0 2px 0 0;margin-right:-4px;font-size:1.6rem;line-height:1;color:var(--sec,var(--ink));align-self:center;cursor:pointer}
-.soon{opacity:.6}
+#v-song{--sec:var(--coral);--sec-soft:var(--coral-soft)}
+.lyrics{font-family:var(--f-read);font-size:1.12rem;line-height:1.5}
+.lyrics .sec{font-family:inherit;font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--sec);font-weight:700;margin:14px 0 4px}
+.lyrics p{margin:0 0 2px} .lyrics .en{display:none;color:var(--muted);font-size:.9rem;margin:0 0 6px} .lyrics.showEn .en{display:block}
+.take{display:flex;flex-direction:column;gap:6px} .take audio{width:100%}
 .pill.bug{color:var(--bad);border-color:currentColor} .pill.idea{color:var(--accent);border-color:currentColor}
 h2{font-family:var(--f-read);font-weight:600;font-size:1.2rem;margin:0;text-wrap:balance}
 .eyebrow{font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700}
@@ -327,11 +331,29 @@ details summary{cursor:pointer;font-weight:700}
         <div class="row" style="justify-content:space-between"><h2>Aventura</h2><span class="muted" style="font-size:.85rem">You choose what happens</span></div>
         <button class="btn" data-go="adv">Play an adventure</button>
       </div>
-      <div class="panel stack edge hue-coral soon">
-        <div class="row" style="justify-content:space-between"><h2>Canción</h2><span class="muted" style="font-size:.85rem">A song in your words · coming soon</span></div>
+      <div class="panel stack edge hue-coral" id="songTile" hidden>
+        <div class="row" style="justify-content:space-between"><h2>Canción</h2><span class="muted" style="font-size:.85rem">A song made of your words</span></div>
+        <button class="btn" data-go="song">Make or play a song</button>
       </div>
     </div>
     <div id="matchView" class="stack" hidden></div>
+  </section>
+
+  <!-- CANCIÓN: songs from the learner's words, made on their own Suno account -->
+  <section id="v-song" hidden>
+    <header class="top"><button class="hback" data-go="play" aria-label="Back to Recreo">‹</button><h1>Canción</h1><span class="sub">Songs made of your words</span></header>
+    <div id="songHome" class="stack">
+      <div class="panel stack">
+        <h2>Write me a song</h2>
+        <label class="field">About<input type="text" id="songTopic" placeholder="missing the bus, my abuela's kitchen, a rainy Monday"></label>
+        <div class="chips" id="songStyles"></div>
+        <button class="btn primary" id="songWrite">Write the lyrics</button>
+        <div id="songStatus"></div>
+      </div>
+      <div class="eyebrow">Your songs</div>
+      <div class="storylist" id="songList"></div>
+    </div>
+    <div id="songView" class="stack" hidden></div>
   </section>
 
   <!-- STORIES -->
@@ -418,6 +440,13 @@ details summary{cursor:pointer;font-weight:700}
           <div class="vlist" id="voiceList"></div>
           <div class="row"><span class="muted" style="font-size:.88rem;font-weight:700">Speed</span>
             <div class="chips" id="speedChips"><button class="chip" data-s="1">Normal</button><button class="chip" data-s="0.85">Slower</button><button class="chip" data-s="0.7">Slowest</button></div></div>
+        </div>
+      </details>
+      <details class="panel" id="sunoBox">
+        <summary>Suno</summary>
+        <div class="stack" style="margin-top:12px">
+          <p class="muted" style="margin:0;font-size:.92rem">Connect your own <a href="https://suno.com" target="_blank" rel="noopener">Suno</a> account to make songs out of the words you know, in Recreo → Canción. Songs are made on your Suno account and use your Suno credits.</p>
+          <div id="sunoState"></div>
         </div>
       </details>
       <details class="panel">
@@ -558,7 +587,7 @@ function parseAnnotated(src){
 
 /* ---------- state ---------- */
 function fresh(){
-  return { words:{}, cards:{}, log:[], newDay:{date:"",n:0}, settings:{newPerDay:10, production:true, newOrder:"freq", conjPerDay:10}, stories:[], adv:null, conj:{}, skip:{}, review:null };
+  return { words:{}, cards:{}, log:[], newDay:{date:"",n:0}, settings:{newPerDay:10, production:true, newOrder:"freq", conjPerDay:10}, stories:[], adv:null, conj:{}, skip:{}, review:null, songs:[] };
 }
 let S;
 
@@ -574,7 +603,7 @@ function itemsOf(s){
   for (const [k, w] of Object.entries(s.words)) m.set("word\t" + k, JSON.stringify(w));
   for (const [k, c] of Object.entries(s.cards)) m.set("card\t" + k, JSON.stringify(c));
   for (const st of s.stories) m.set("story\t" + st.id, JSON.stringify(st));
-  for (const k of ["settings", "newDay", "adv", "conj", "skip", "review"]) m.set("meta\t" + k, JSON.stringify(s[k] ?? null));
+  for (const k of ["settings", "newDay", "adv", "conj", "skip", "review", "songs"]) m.set("meta\t" + k, JSON.stringify(s[k] ?? null));
   return m;
 }
 const lastLogT = s => s.log.reduce((m, l) => Math.max(m, l.t), 0);
@@ -1046,8 +1075,8 @@ function bindReader(host, sents){
 }
 
 /* ---------- tabs ---------- */
-const views = { review: "#v-review", play: "#v-play", stories: "#v-stories", adv: "#v-adv", words: "#v-words", admin: "#v-admin" };
-const tabOf = v => v === "stories" || v === "adv" ? "play" : v;   // Cuentos and Aventura live under Recreo
+const views = { review: "#v-review", play: "#v-play", stories: "#v-stories", adv: "#v-adv", song: "#v-song", words: "#v-words", admin: "#v-admin" };
+const tabOf = v => v === "stories" || v === "adv" || v === "song" ? "play" : v;   // Cuentos, Aventura and Canción live under Recreo
 let curTab = "review";
 function show(v){
   stopSpeech(); curTab = v; $("#v-login").hidden = true; $("#bootMsg").hidden = true; document.querySelector("nav.tabs").hidden = false;
@@ -1055,6 +1084,7 @@ function show(v){
   document.querySelectorAll("nav.tabs button").forEach(b => { if (b.dataset.v && b.dataset.v === tabOf(v)) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
   if (v === "review") renderReviewHome();
   if (v === "play") renderPlayHome();
+  if (v === "song") renderSongHome();
   if (v === "stories") renderStoryHome();
   if (v === "adv") renderAdv();
   if (v === "words") renderWords();
@@ -1064,7 +1094,7 @@ function show(v){
 }
 document.querySelectorAll("nav.tabs button[data-v]").forEach(b => b.onclick = () => show(b.dataset.v));
 document.addEventListener("click", e => { const g = e.target.closest("[data-go]"); if (g) show(g.dataset.go); });
-function renderPlayHome(){ $("#matchView").hidden = true; $("#playHome").hidden = false; }
+function renderPlayHome(){ $("#matchView").hidden = true; $("#playHome").hidden = false; $("#songTile").hidden = !SUNO; }
 
 /* ---------- REVIEW ---------- */
 function stats(){
@@ -1614,6 +1644,149 @@ ${TOKEN_SPEC}`;
   btn.disabled = false;
 };
 
+/* ---------- CANCIÓN: Claude writes lyrics from known words; Suno sings them on the learner's own account ---------- */
+let SUNO = false, songStyle = 0, songDraft = null, songPoll = null, songWriting = false;
+const SONG_STYLES = [
+  ["Cumbia", "upbeat cumbia, accordion, güiro"], ["Pop", "catchy latin pop"], ["Balada", "romantic latin ballad, piano and strings"],
+  ["Reggaetón", "reggaeton, dembow beat"], ["Infantil", "children's singalong, simple melody, hand claps"], ["Rock", "latin rock, electric guitars"]];
+const SONG_CLEAR = "clear vocals, slow clear enunciation, Latin American Spanish";
+const songWords = () => Object.values(S.words).filter(w => { const c = S.cards[w.id + "|r"]; return c && c.state !== "new"; });
+const songText = sg => sg.sections.map(x => `[${x.label}]\n` + x.lines.map(l => l.es).join("\n")).join("\n\n");
+function songErr(e){
+  const c = e?.code;
+  if (c === "http_409") return "Your Suno sign-in has lapsed. Connect it again in Palabras → Suno.";
+  if (c === "http_402") return "Not enough Suno credits for a new song.";
+  if (c === "http_422") return "Suno wouldn't make that one. Try rewriting the lyrics.";
+  if (c === "http_502") return "Suno didn't answer. Try again in a minute.";
+  return errCopy(e);
+}
+function renderSuno(){
+  const box = $("#sunoState"); if (!box) return;
+  box.innerHTML = SUNO
+    ? `<div class="row" style="justify-content:space-between"><span><b>Connected.</b> <span class="muted">Canción is in Recreo.</span></span><button class="btn small ghost" id="sunoOff">Disconnect</button></div>`
+    : `<button class="btn primary" id="sunoOn">Connect Suno</button>`;
+  const on = $("#sunoOn"); if (on) on.onclick = () => { location.href = "api/suno/connect"; };
+  const off = $("#sunoOff");
+  if (off) off.onclick = async () => {
+    if (!off.dataset.armed) { off.dataset.armed = 1; off.textContent = "Tap again to disconnect"; return; }
+    try { await api("suno/disconnect", {}); SUNO = false; renderSuno(); toast("Suno disconnected"); } catch (e) { toast("That didn't go through. Try again."); }
+  };
+}
+function renderSongHome(){
+  clearTimeout(songPoll); stopSongs();
+  $("#songHome").hidden = false; $("#songView").hidden = true;
+  $("#songStyles").innerHTML = SONG_STYLES.map((st, i) => `<button class="chip" data-i="${i}" aria-pressed="${i === songStyle}">${esc(st[0])}</button>`).join("");
+  $("#songWrite").disabled = songWriting || !AI;
+  if (!AI) $("#songStatus").innerHTML = `<p class="muted" style="margin:0">Lyrics are written by Claude, which isn't switched on for this server yet.</p>`;
+  const songs = [...S.songs].reverse();
+  $("#songList").innerHTML = songs.length ? songs.map(sg => `<button data-id="${esc(sg.id)}"><span><span class="t">${esc(sg.title)}</span><small>${esc(sg.titleEn || "")} · ${esc(sg.style || "")} · ${new Date(sg.created).toLocaleDateString(undefined, { month:"short", day:"numeric" })}</small></span><span class="muted">›</span></button>`).join("")
+    : `<p class="muted" style="margin:0">No songs yet.</p>`;
+}
+$("#songStyles").onclick = e => { const b = e.target.closest("[data-i]"); if (!b) return; songStyle = +b.dataset.i; $("#songStyles").querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", c === b)); };
+$("#songList").onclick = e => { const b = e.target.closest("button[data-id]"); if (b) openSong(b.dataset.id); };
+$("#songWrite").onclick = async () => {
+  if (!AI || songWriting) return;
+  const words = songWords();
+  const status = $("#songStatus");
+  if (words.length < 25) { status.innerHTML = `<p class="err">Learn a few more words first. Songs need at least 25 you know (you have ${words.length}).</p>`; return; }
+  const topic = $("#songTopic").value.trim() || "a day in my life";
+  const [styleName] = SONG_STYLES[songStyle];
+  songWriting = true; $("#songWrite").disabled = true;
+  status.innerHTML = `<div class="progress"><span class="spin"></span><span id="sgp">Writing lyrics…</span></div>`;
+  const prompt = `You write song lyrics for an adult learning Spanish. ${LATAM}
+
+The learner knows ONLY these words (any conjugation, plural or gender form of them is fine):
+${words.map(w => w.es).join(", ")}
+
+Write a short, catchy ${styleName.toLowerCase()} song about: ${topic}.
+Rules: every noun, verb, adjective and adverb must be one of the known words or a form of one. Articles, subject pronouns, common prepositions and conjunctions, numbers, "no", "sí" and names are always fine. Use no other words. Short lines of 3 to 7 words, lots of repetition, present tense, and a chorus that comes back at least twice. Structure: Verse 1, Chorus, Verse 2, Chorus, an optional Bridge, then a short Outro. Between 16 and 30 lines in total, counting repeats. Make it fun to sing; a small joke or a twist is welcome.
+
+Reply with only JSON: {"title": Spanish title, "titleEn": English title, "sections": [{"label": "Verse 1", "Chorus", "Verse 2", "Bridge" or "Outro", "lines": [{"es": the Spanish line, "en": its English translation}]}]}`;
+  try {
+    const d = await AI.json(prompt, { cache: false, onText: ({ text }) => { const p = $("#sgp"); if (p) p.textContent = `Writing lyrics… ${text.length.toLocaleString()} characters`; } });
+    const sections = (Array.isArray(d?.sections) ? d.sections : []).map(x => ({ label: String(x?.label || ""), lines: (Array.isArray(x?.lines) ? x.lines : []).filter(l => l && typeof l.es === "string" && l.es.trim()).map(l => ({ es: l.es.trim(), en: String(l.en || "") })) })).filter(x => x.lines.length);
+    if (!sections.length) throw { code: "invalid_json" };
+    songDraft = { title: String(d.title || "Canción"), titleEn: String(d.titleEn || topic), topic, style: styleName, sections };
+    status.innerHTML = ""; showDraft();
+  } catch (e) { status.innerHTML = `<p class="err">${esc(errCopy(e))}</p>`; }
+  songWriting = false; $("#songWrite").disabled = !AI;
+};
+function lyricsHtml(sg){
+  return `<div class="lyrics" id="sgLyrics">${sg.sections.map(x => `<div class="sec">${esc(x.label)}</div>${x.lines.map(l => `<p>${esc(l.es)}</p><p class="en">${esc(l.en)}</p>`).join("")}`).join("")}</div>`;
+}
+function showDraft(){
+  const sg = songDraft;
+  $("#songHome").hidden = true; const box = $("#songView"); box.hidden = false;
+  box.innerHTML = `
+    <div class="row" style="justify-content:space-between"><button class="btn ghost small" id="sgBack">‹ Songs</button><button class="btn small" id="sgEn" aria-pressed="false">Show English</button></div>
+    <h2 style="margin:0">${esc(sg.title)}</h2><p class="muted" style="margin:0">${esc(sg.titleEn)} · ${esc(sg.style)}</p>
+    ${lyricsHtml(sg)}
+    <div class="row"><button class="btn primary" id="sgMake">Make the song</button><button class="btn ghost" id="sgRedo">Rewrite</button></div>
+    <p class="muted" style="margin:0;font-size:.85rem">Suno makes two takes on your Suno account and uses your Suno credits.</p>
+    <div id="sgStatus"></div>`;
+  $("#sgBack").onclick = () => { songDraft = null; renderSongHome(); };
+  $("#sgEn").onclick = e => { const on = $("#sgLyrics").classList.toggle("showEn"); e.target.setAttribute("aria-pressed", on); e.target.textContent = on ? "Hide English" : "Show English"; };
+  $("#sgRedo").onclick = () => { songDraft = null; renderSongHome(); $("#songWrite").click(); };
+  $("#sgMake").onclick = async ev => {
+    ev.target.disabled = true; $("#sgRedo").disabled = true;
+    $("#sgStatus").innerHTML = `<div class="progress"><span class="spin"></span><span>Sending to Suno…</span></div>`;
+    const id = "g" + Date.now();
+    try {
+      const style = `${SONG_STYLES.find(x => x[0] === sg.style)?.[1] || ""}, ${SONG_CLEAR}`;
+      const r = await api("song", { title: sg.title, style, lyrics: songText(sg), key: id });
+      if (!r.ids?.length) throw { code: "http_502" };
+      S.songs.push({ id, ...sg, clips: r.ids.map(c => ({ id: c, status: "submitted" })), created: Date.now() });
+      if (S.songs.length > 60) S.songs.shift();
+      songDraft = null; saveNow(); openSong(id);
+    } catch (e) {
+      $("#sgStatus").innerHTML = `<p class="err">${esc(songErr(e))}</p>`; ev.target.disabled = false; $("#sgRedo").disabled = false;
+    }
+  };
+}
+const songReady = c => c.status === "streaming" || c.status === "complete";
+const songDone = c => c.status === "complete" || c.status === "error";
+function stopSongs(){ document.querySelectorAll("#songView audio").forEach(a => a.pause()); }
+function openSong(id){
+  clearTimeout(songPoll);
+  const sg = S.songs.find(x => x.id === id); if (!sg) return renderSongHome();
+  $("#songHome").hidden = true; const box = $("#songView"); box.hidden = false;
+  const take = (c, i) => `<div class="take panel" data-clip="${esc(c.id)}"><div class="row" style="justify-content:space-between"><b>Take ${i + 1}</b><span class="muted" style="font-size:.85rem">${c.status === "error" ? "Suno couldn't make this take" : songReady(c) ? (c.duration ? fmtDur(c.duration) : "") : `<span class="spin"></span> making it, usually a minute or two`}</span></div>${songReady(c) ? `<audio controls preload="none" src="api/song/stream?id=${encodeURIComponent(c.id)}"></audio>` : ""}</div>`;
+  box.innerHTML = `
+    <div class="row" style="justify-content:space-between"><button class="btn ghost small" id="sgBack">‹ Songs</button>
+      <span class="row"><button class="btn small" id="sgEn" aria-pressed="false">Show English</button><button class="iconbtn" id="sgDel" aria-label="Delete song"><svg><use href="#i-trash"/></svg></button></span></div>
+    <h2 style="margin:0">${esc(sg.title)}</h2><p class="muted" style="margin:0">${esc(sg.titleEn || "")} · ${esc(sg.style || "")}</p>
+    <div class="stack" id="sgTakes">${sg.clips.map(take).join("")}</div>
+    <div id="sgStatus"></div>
+    ${lyricsHtml(sg)}`;
+  $("#sgBack").onclick = renderSongHome;
+  $("#sgEn").onclick = e => { const on = $("#sgLyrics").classList.toggle("showEn"); e.target.setAttribute("aria-pressed", on); e.target.textContent = on ? "Hide English" : "Show English"; };
+  $("#sgDel").onclick = e => {
+    const b = e.currentTarget;
+    if (!b.dataset.armed) { b.dataset.armed = 1; b.setAttribute("aria-label", "Tap again to delete"); b.style.color = "var(--bad, #c33)"; toast("Tap again to delete this song"); return; }
+    stopSongs(); S.songs = S.songs.filter(x => x.id !== id); save(); renderSongHome(); toast("Song deleted (it stays in your Suno library)");
+  };
+  if (!sg.clips.every(songDone)) songPoll = setTimeout(() => pollSong(id), 6000);
+}
+function fmtDur(sec){ sec = Math.round(sec); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`; }
+async function pollSong(id){
+  const sg = S.songs.find(x => x.id === id); if (!sg || curTab !== "song") return;
+  try {
+    const r = await api("song?ids=" + sg.clips.map(c => c.id).join(","));
+    let changed = false;
+    for (const c of r.clips || []) {
+      const mine = sg.clips.find(x => x.id === c.id); if (!mine) continue;
+      if (mine.status !== c.status || (c.duration && mine.duration !== c.duration)) { Object.assign(mine, { status: c.status, duration: c.duration || mine.duration }); changed = true; }
+    }
+    if (changed) save();
+    const visible = !$("#songView").hidden && $("#songView [data-clip]");
+    const playing = [...document.querySelectorAll("#songView audio")].some(a => !a.paused);
+    if (changed && visible && !playing) return openSong(id);
+    if (!sg.clips.every(songDone)) songPoll = setTimeout(() => pollSong(id), 6000);
+  } catch (e) {
+    const st = $("#sgStatus"); if (st) st.innerHTML = `<p class="err">${esc(songErr(e))}</p>`;
+  }
+}
+
 /* ---------- ADVENTURE ---------- */
 const PREMISES = [
   ["Perdido en Oaxaca", "You get off the bus in Oaxaca and your phone dies. You need to find your hotel."],
@@ -1726,7 +1899,7 @@ function renderWords(){
   $("#wordList").innerHTML = list.slice(0, 300).map(w => `<button data-k="${esc(w.id)}"><span class="es">${wordFace(w)}</span>${statusPill(w.id)}<span class="en">${esc(w.en || "no meaning yet")}</span></button>`).join("") || `<p class="muted" style="padding:14px;margin:0">No matches.</p>`;
   $("#wMore").textContent = (list.length > 300 ? `Showing 300 of ${list.length}. Search to narrow it down. ` : "") + (starter ? `${starter} of these are sample starter words. Import your Duolingo list to replace them.` : "");
   if (starter && !openedImport) { $("#importBox").open = true; openedImport = true; }
-  renderCommon(); renderVoices(); if (!checkCtl) renderCheck();
+  renderCommon(); renderVoices(); renderSuno(); if (!checkCtl) renderCheck();
 }
 let openBatch = 0;
 function renderCommon(){
@@ -2171,10 +2344,17 @@ async function boot(){
   if (me.admin) adminLabel(me.pending, me.reports);
   initAI(me.ai);
   TTS = !!me.tts;
+  SUNO = !!me.suno;
+  const sm = location.hash.match(/suno=(\w+)/);
+  if (sm) {
+    history.replaceState(null, "", location.pathname + location.search);
+    toast({ ok: "Suno connected. Canción is in Recreo.", declined: "Suno sign-in was cancelled.", unavailable: "Couldn't reach Suno. Try again later." }[sm[1]] || "Suno sign-in didn't finish. Try again.");
+    if (sm[1] === "ok") try { localStorage.setItem(LS+":tab", "song"); } catch (e) {}
+  }
   if (TTS) api("voices").then(d => { voiceList = d.voices || []; if (curTab === "words") renderVoices(); }).catch(() => {});
   let startTab = "review";
   try { startTab = localStorage.getItem(LS+":tab") || "review"; } catch (e) {}
-  if (!views[startTab]) startTab = "review";
+  if (!views[startTab] || (startTab === "song" && !SUNO)) startTab = startTab === "song" ? "play" : "review";
   show(startTab);
 }
 window.addEventListener("hashchange", () => { if (/login=/.test(location.hash)) boot(); });
